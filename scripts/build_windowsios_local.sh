@@ -3,6 +3,12 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 mode="${1:-embedded-vpn}"
+signing="${2:---development-signed}"
+case "$signing" in
+    --development-signed) sign_args=(-allowProvisioningUpdates) ;;
+    --unsigned) sign_args=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO) ;;
+    *) echo "Usage: $0 [embedded-vpn|external-vpn] [--unsigned]" >&2; exit 2 ;;
+esac
 case "$mode" in
     embedded-vpn)
         spec="project-local-vpn.yml"
@@ -13,7 +19,7 @@ case "$mode" in
         name="WindowsiOSLocal"
         ;;
     *)
-        echo "Usage: $0 [embedded-vpn|external-vpn]" >&2
+        echo "Usage: $0 [embedded-vpn|external-vpn] [--unsigned]" >&2
         exit 2
         ;;
 esac
@@ -53,14 +59,16 @@ fi
 xcodegen generate --spec "ios/$spec"
 xcodebuild -project "ios/$name.xcodeproj" -scheme WindowsiOSLocal -configuration Release \
     -destination "${WINDOWSIOS_LOCAL_DESTINATION:-generic/platform=iOS}" \
-    -derivedDataPath "build/$name" -allowProvisioningUpdates \
+    -derivedDataPath "build/$name" "${sign_args[@]}" \
     "DEVELOPMENT_TEAM=${WINDOWSIOS_LOCAL_TEAM:-2ZFXP6CM2U}" \
     "WINDOWSIOS_LOCAL_BUNDLE_ID=${WINDOWSIOS_LOCAL_BUNDLE_ID:-com.kc.ibuhs.windowsios.local}" \
     "WINDOWSIOS_MACHINE_MANIFEST_URL=${WINDOWSIOS_MACHINE_MANIFEST_URL:-}" \
     COMPILER_INDEX_STORE_ENABLE=NO build
 
 app="$repo_root/build/$name/Build/Products/Release-iphoneos/WindowsiOSLocal.app"
-codesign --verify --deep --strict "$app"
+if [[ "$signing" == --development-signed ]]; then
+    codesign --verify --deep --strict "$app"
+fi
 mkdir "$staging/Payload"
 ditto "$app" "$staging/Payload/WindowsiOSLocal.app"
 ditto -c -k --keepParent "$staging/Payload" "$staging/$name.ipa"

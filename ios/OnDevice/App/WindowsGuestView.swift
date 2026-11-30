@@ -5,7 +5,7 @@ import UIKit
 struct WindowsGuestView: View {
     @ObservedObject var vm: VMViewModel
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("windows.session.fillsDisplay") private var fillsDisplay = true
+    @AppStorage("windows.session.fillsDisplay") private var fillsDisplay = UIDevice.current.userInterfaceIdiom != .pad
     @AppStorage("windows.session.showsLaptopKeyboard") private var showsKeyboard = true
     @AppStorage("windows.session.showsStats") private var showSessionStats = false
     @AppStorage("windows.vm.virtualDisplay") private var virtualDisplay = false
@@ -14,6 +14,8 @@ struct WindowsGuestView: View {
     @State private var displayCommandTask: Task<Void, Never>?
     @State private var displayDriverSetupError: String?
 
+    private var isIPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
     var body: some View {
         GeometryReader { geo in
             let safe = geo.safeAreaInsets
@@ -21,7 +23,7 @@ struct WindowsGuestView: View {
             let height = geo.size.height + safe.top + safe.bottom
             let landscape = width > height
             let laptop = vm.postureMode == .laptop ||
-                (vm.postureMode == .auto && vm.hingeStatusRaw == 2 && !landscape)
+                (!isIPad && vm.postureMode == .auto && vm.hingeStatusRaw == 2 && !landscape)
             let keyboardHeight = Self.keyboardHeight(for: geo.size.width)
             let lowerHeight = laptop ? panelHeight(
                 height: height, landscape: landscape, keyboardHeight: keyboardHeight, bottomInset: safe.bottom
@@ -80,11 +82,13 @@ struct WindowsGuestView: View {
                     .frame(width: width, height: height, alignment: .bottomTrailing)
                 }
 
-                HingeSensorView { status, angle in
-                    vm.updateHinge(statusRaw: status, angleDegrees: angle, viewportSize: CGSize(width: width, height: height))
+                if !isIPad {
+                    HingeSensorView { status, angle in
+                        vm.updateHinge(statusRaw: status, angleDegrees: angle, viewportSize: CGSize(width: width, height: height))
+                    }
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
                 }
-                .frame(width: 0, height: 0)
-                .allowsHitTesting(false)
             }
             .frame(width: width, height: height)
             .offset(x: -safe.leading, y: -safe.top)
