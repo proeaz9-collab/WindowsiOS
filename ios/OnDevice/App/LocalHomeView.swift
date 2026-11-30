@@ -161,16 +161,19 @@ struct LocalHomeView: View {
             }
 
             VStack(spacing: 0) {
+                #if !WINDOWSIOS_EXTERNAL_JIT
                 if #available(iOS 27.0, *) {
                     connectionRow("iphone.gen3", vm.hasLocalPairingFile ? "Pair Again" : "Pair This Device",
                                   subtitle: "Approve in Developer Mode", action: vm.pairThisDevice)
                         .disabled(pairing.isRunning || vm.localJITTask != nil || vm.isVMRunning)
                     rowDivider
                 }
+                #endif
                 connectionRow("bolt", vm.isJITLive ? "JIT Enabled" : "Enable JIT",
                               subtitle: vm.isJITLive ? "Ready for this app session" : nil,
                               indicator: vm.isJITLive ? "checkmark" : "chevron.right", action: vm.startLocalJIT)
                     .disabled(pairing.isRunning || vm.localJITTask != nil || vm.isJITLive)
+                #if !WINDOWSIOS_EXTERNAL_JIT
                 rowDivider
                 connectionRow("doc", "Pairing Record", subtitle: vm.hasLocalPairingFile ? "Saved" : "Import from Files") {
                     choose(.pairing)
@@ -180,6 +183,7 @@ struct LocalHomeView: View {
                 rowDivider
                 connectionRow("network", "Connect LocalDevVPN", indicator: "arrow.up.forward", action: vm.connectLocalDevVPN)
                     .disabled(pairing.isRunning || vm.localJITTask != nil)
+                #endif
                 #endif
             }
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 30))

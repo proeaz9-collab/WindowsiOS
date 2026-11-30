@@ -69,6 +69,16 @@ extension VMViewModel {
 
     func startLocalJIT() {
         let bridge = WinIOSBridge.shared
+        #if WINDOWSIOS_EXTERNAL_JIT
+        guard !bridge.isJITLive else { return }
+        if bridge.isDebuggerAttached, bridge.tryAcquireJIT(true) {
+            localSetupStatus = ""
+        } else {
+            localSetupStatus = "Enable JIT with StikDebug using henge-jit.js, then return here."
+        }
+        syncFromBridge()
+        bootProvisionedMachineIfReady()
+        #else
         guard !bridge.isJITLive, localJITTask == nil, !LocalDevicePairing.shared.isRunning else { return }
         LocalDevicePairing.shared.clearStatus()
         guard hasLocalPairingFile else {
@@ -133,6 +143,7 @@ extension VMViewModel {
                 localSetupStatus = error.localizedDescription
             }
         }
+        #endif
     }
 
     #if !WINDOWSIOS_EMBEDDED_VPN

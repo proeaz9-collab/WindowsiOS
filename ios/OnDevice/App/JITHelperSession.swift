@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-import ExtensionFoundation
 import Foundation
+#if !WINDOWSIOS_EXTERNAL_JIT
+import ExtensionFoundation
 
 extension AppExtensionPoint {
     @Definition
@@ -98,6 +99,7 @@ final class JITHelperSession {
         }
     }
 }
+#endif
 
 enum SetupError: LocalizedError {
     case message(String)
