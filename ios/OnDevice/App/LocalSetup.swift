@@ -69,16 +69,6 @@ extension VMViewModel {
 
     func startLocalJIT() {
         let bridge = WinIOSBridge.shared
-        #if WINDOWSIOS_EXTERNAL_JIT
-        guard !bridge.isJITLive else { return }
-        if bridge.isDebuggerAttached, bridge.tryAcquireJIT(true) {
-            localSetupStatus = ""
-        } else {
-            localSetupStatus = "Enable JIT with StikDebug using henge-jit.js, then return here."
-        }
-        syncFromBridge()
-        bootProvisionedMachineIfReady()
-        #else
         guard !bridge.isJITLive, localJITTask == nil, !LocalDevicePairing.shared.isRunning else { return }
         LocalDevicePairing.shared.clearStatus()
         guard hasLocalPairingFile else {
@@ -105,16 +95,14 @@ extension VMViewModel {
 
                 localSetupStatus = "Starting the JIT helper…"
                 let pairingData = try Data(contentsOf: Self.pairingFile)
-                let session = try await JITHelperSession(pairingData: pairingData) { status in
-                    self.localSetupStatus = status
-                }
+                let session = try JITHelperSession(pairingData: pairingData)
                 defer { session.close() }
 
                 let clock = ContinuousClock()
                 let deadline = clock.now + .seconds(480)
                 var finishDeadline: ContinuousClock.Instant?
                 while clock.now < deadline {
-                    if session.attached && bridge.isDebuggerAttached && !bridge.isJITLive {
+                    if bridge.isDebuggerAttached && !bridge.isJITLive {
                         localSetupStatus = "Preparing JIT memory…"
                         guard bridge.tryAcquireJIT(true) else {
                             throw SetupError.message(bridge.jitStatusText)
@@ -143,7 +131,6 @@ extension VMViewModel {
                 localSetupStatus = error.localizedDescription
             }
         }
-        #endif
     }
 
     #if !WINDOWSIOS_EMBEDDED_VPN

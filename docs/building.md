@@ -27,9 +27,10 @@ export WINDOWSIOS_LOCAL_BUNDLE_ID=com.example.windowsios
 | --- | --- | --- |
 | `embedded-vpn` | Requires the Network Extensions packet-tunnel capability. The app manages the local tunnel. | `build/WindowsiOSLocalVPN.ipa` |
 | `external-vpn` | Uses a separate LocalDevVPN installation. Run the same script with `external-vpn`. | `build/WindowsiOSLocal.ipa` |
-| `sidestore` | Uses an external debugger for JIT and omits the embedded ExtensionKit helper. Run with `sidestore --unsigned` to package it for SideStore signing. | `build/WindowsiOSSideStore.ipa` |
 
-The builds share the configured bundle identifier. For the SideStore package, enable JIT with StikDebug using [henge-jit.js](../ios/Sources/Resources/henge-jit.js) and return to Windows iOS. For direct installation, use the generated Xcode project or install the signed app from its build directory. The embedded JIT helper extension uses the same bundle identifier prefix.
+The two builds share the configured bundle identifier. For direct installation, use the generated Xcode project or install the signed app from its build directory. The JIT helper extension uses the same bundle identifier prefix.
+
+For SideStore, use the `WindowsiOS-SideStore-BuiltInJIT` artifact from GitHub Actions. Extract the IPA from the artifact ZIP and keep its app extension when SideStore asks. Connect LocalDevVPN and use **Enable JIT** inside Windows iOS.
 
 ```sh
 xcrun devicectl device install app --device DEVICE_UDID \

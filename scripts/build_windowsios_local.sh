@@ -7,7 +7,7 @@ signing="${2:---development-signed}"
 case "$signing" in
     --development-signed) sign_args=(-allowProvisioningUpdates) ;;
     --unsigned) sign_args=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO) ;;
-    *) echo "Usage: $0 [embedded-vpn|external-vpn|sidestore] [--unsigned]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [embedded-vpn|external-vpn] [--unsigned]" >&2; exit 2 ;;
 esac
 case "$mode" in
     embedded-vpn)
@@ -18,12 +18,8 @@ case "$mode" in
         spec="project-local.yml"
         name="WindowsiOSLocal"
         ;;
-    sidestore)
-        spec="project-local-sidestore.yml"
-        name="WindowsiOSSideStore"
-        ;;
     *)
-        echo "Usage: $0 [embedded-vpn|external-vpn|sidestore] [--unsigned]" >&2
+        echo "Usage: $0 [embedded-vpn|external-vpn] [--unsigned]" >&2
         exit 2
         ;;
 esac

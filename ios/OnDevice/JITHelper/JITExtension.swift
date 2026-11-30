@@ -1,47 +1,35 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-import ExtensionFoundation
 import Foundation
 import StikJIT
 
-@main
-struct JITExtension: AppExtension {
-    var configuration: ConnectionHandler {
-        ConnectionHandler { connection in
-            connection.exportedInterface = NSXPCInterface(with: WindowsiOSJITService.self)
-            connection.exportedObject = JITService()
-            connection.remoteObjectInterface = NSXPCInterface(with: WindowsiOSJITClient.self)
-            connection.activate()
-            return true
-        }
-    }
-}
-
-private final class JITService: NSObject, WindowsiOSJITService {
+@objc(WindowsiOSJITHelperHandler)
+final class WindowsiOSJITHelperHandler: NSObject, NSExtensionRequestHandling {
     private static let queue = DispatchQueue(label: "WindowsiOS.JITHelper")
 
-    func enableJIT(pairingData: Data, reply: @escaping (String?) -> Void) {
-        guard let connection = NSXPCConnection.current(),
-              let client = connection.remoteObjectProxy as? WindowsiOSJITClient,
-              connection.processIdentifier > 0 else {
-            reply("The helper could not identify WindowsiOS.")
-            return
-        }
+    func beginRequest(with context: NSExtensionContext) {
+        let info = (context.inputItems.first as? NSExtensionItem)?.userInfo
+        let pid = (info?[WindowsiOSJITRequest.hostPID] as? NSNumber)?.int32Value
+        let pairingData = info?[WindowsiOSJITRequest.pairingData] as? Data
 
-        let hostPID = connection.processIdentifier
         Self.queue.async {
+            let response = NSExtensionItem()
             do {
-                try Self.enableJIT(for: hostPID, pairingData: pairingData, client: client)
-                reply(nil)
+                guard let pid, pid > 0, let pairingData,
+                      !pairingData.isEmpty, pairingData.count <= 1_048_576 else {
+                    throw CocoaError(.coderInvalidValue)
+                }
+                try Self.enableJIT(for: pid, pairingData: pairingData)
             } catch {
-                reply(error.localizedDescription)
+                response.userInfo = [WindowsiOSJITRequest.error: error.localizedDescription]
             }
+            context.completeRequest(returningItems: [response], completionHandler: nil)
         }
     }
 
-    private static func enableJIT(for pid: Int32, pairingData: Data, client: WindowsiOSJITClient) throws {
+    private static func enableJIT(for pid: Int32, pairingData: Data) throws {
         let files = FileManager.default
         let cache = try files.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        let temporaryFile = files.temporaryDirectory.appendingPathComponent("device-pairing.plist")
+        let temporaryFile = files.temporaryDirectory.appendingPathComponent("pairing-\(UUID().uuidString).plist")
         defer { try? files.removeItem(at: temporaryFile) }
         try pairingData.write(to: temporaryFile, options: [.atomic, .completeFileProtection])
 
@@ -54,29 +42,8 @@ private final class JITService: NSObject, WindowsiOSJITService {
             ddiPaths: .default(in: cache.appendingPathComponent("StikJIT", isDirectory: true)),
             script: .custom(script),
             forceScript: true,
-            preparationProgress: { stage in
-                switch stage {
-                case .checkingReachability:
-                    client.updateJITStatus("Connecting to this iPhone…")
-                case .checkingDDI, .verifyingDDI:
-                    client.updateJITStatus("Checking the Developer Disk Image…")
-                case .downloadingDDI(_, let status):
-                    client.updateJITStatus(status)
-                case .mountingDDI:
-                    client.updateJITStatus("Mounting the Developer Disk Image…")
-                case .ready:
-                    client.updateJITStatus("Attaching the debugger…")
-                }
-            },
-            progress: { message in
-                // The bundled script reports the reply before it resumes the host process.
-                let prefix = "attach_response = "
-                guard message.hasPrefix(prefix) else { return }
-                let response = message.dropFirst(prefix.count)
-                if response == "OK" || response.hasPrefix("T") || response.hasPrefix("S") {
-                    client.debuggerDidAttach()
-                }
-            }
+            preparationProgress: { _ in },
+            progress: { _ in }
         )
     }
 }

@@ -42,7 +42,6 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         IPHONEOS_DEPLOYMENT_TARGET: "26.0"
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WINDOWSIOS_ON_DEVICE
-        EX_ENABLE_EXTENSION_POINT_GENERATION: YES
         SWIFT_INCLUDE_PATHS: $(PROJECT_DIR)/deps/idevice
         LIBRARY_SEARCH_PATHS: [$(PROJECT_DIR)/deps/idevice]
         OTHER_LDFLAGS: ["-Wl,-hidden-lidevice_ffi"]
@@ -58,7 +57,7 @@ targets:
         codeSign: true
 
   WindowsiOSJITHelper:
-    type: extensionkit-extension
+    type: app-extension
     platform: iOS
     deploymentTarget: "26.0"
     sources:
@@ -73,8 +72,20 @@ targets:
         CFBundleDisplayName: WindowsiOS JIT Helper
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        EXAppExtensionAttributes:
-          EXExtensionPointIdentifier: $(WINDOWSIOS_LOCAL_BUNDLE_ID).WindowsiOSJIT
+        CFBundlePackageType: XPC!
+        NSLocalNetworkUsageDescription: The JIT helper connects to the developer service on this device.
+        NSBonjourServices: [_remotepairing._tcp]
+        NSExtension:
+          NSExtensionAttributes:
+            NSExtensionActivationRule: FALSEPREDICATE
+          NSExtensionContextClass: NSExtensionContext
+          NSExtensionContextHostClass: NSExtensionContext
+          NSExtensionPointIdentifier: com.apple.ar.viewer
+          NSExtensionPrincipalClass: WindowsiOSJITHelperHandler
+        XPCService:
+          ServiceType: Application
+          _MultipleInstances: true
+          _ProcessType: App
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(WINDOWSIOS_LOCAL_BUNDLE_ID).JITHelper

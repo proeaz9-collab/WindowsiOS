@@ -1,15 +1,25 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import Foundation
-#if !WINDOWSIOS_EXTERNAL_JIT
-import ExtensionFoundation
 
-extension AppExtensionPoint {
-    @Definition
-    static var windowsiOSJIT: AppExtensionPoint {
-        Name("WindowsiOSJIT")
-        UserInterface(false)
-        Scope(restriction: .application)
-    }
+// Use the app-extension request API as in Henge's built-in JIT helper.
+/// The installed bundle ID is read from PlugIns so it follows the sideloader's
+/// app and extension renaming.
+@objc private protocol ExtensionFactory {
+    @objc(extensionWithIdentifier:error:)
+    func `extension`(withIdentifier identifier: String) throws -> AnyObject
+}
+
+@objc private protocol ExtensionRequest {
+    @objc(beginExtensionRequestWithInputItems:completion:)
+    func beginExtensionRequest(withInputItems items: [Any], completion: @escaping (NSUUID?) -> Void)
+    @objc(setRequestCompletionBlock:)
+    func setRequestCompletionBlock(_ block: @escaping (NSUUID?, [Any]?) -> Void)
+    @objc(setRequestCancellationBlock:)
+    func setRequestCancellationBlock(_ block: @escaping (NSUUID?, NSError?) -> Void)
+    @objc(setRequestInterruptionBlock:)
+    func setRequestInterruptionBlock(_ block: @escaping (NSUUID?) -> Void)
+    @objc(cancelExtensionRequestWithIdentifier:)
+    optional func cancelExtensionRequest(withIdentifier identifier: NSUUID)
 }
 
 @MainActor
@@ -19,87 +29,62 @@ final class JITHelperSession {
         case failed(String)
     }
 
-    private let process: AppExtensionProcess
-    private let connection: NSXPCConnection
-    private(set) var attached = false
+    private let request: ExtensionRequest
+    private var identifier: NSUUID?
     private(set) var result: Result?
 
-    init(pairingData: Data, update: @escaping @MainActor (String) -> Void) async throws {
-        let url = Bundle.main.bundleURL.appendingPathComponent("Extensions/WindowsiOSJITHelper.appex")
-        guard let helperID = Bundle(url: url)?.bundleIdentifier else {
-            throw SetupError.message("The JIT helper is missing. Install a copy that keeps the app extensions.")
+    init(pairingData: Data) throws {
+        let url = Bundle.main.builtInPlugInsURL?.appendingPathComponent("WindowsiOSJITHelper.appex")
+        guard let url, let helperID = Bundle(url: url)?.bundleIdentifier else {
+            throw SetupError.message("The JIT helper is missing. Keep the app extension when signing Windows iOS.")
         }
-        let monitor = try await AppExtensionPoint.Monitor(appExtensionPoint: .windowsiOSJIT)
-        let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(5)
-        while !monitor.identities.contains(where: { $0.bundleIdentifier == helperID }), clock.now < deadline {
-            try await Task.sleep(for: .milliseconds(100))
+        if NSClassFromString("NSExtension") == nil {
+            dlopen("/System/Library/Frameworks/ExtensionFoundation.framework/ExtensionFoundation", RTLD_NOW)
         }
-        guard let helper = monitor.identities.first(where: { $0.bundleIdentifier == helperID }) else {
-            throw SetupError.message("iOS could not find the JIT helper. Install the app and extensions with their original bundle identifiers.")
+        guard let extensionClass = NSClassFromString("NSExtension") else {
+            throw SetupError.message("The JIT helper requires the iPadOS app extension service.")
         }
-        let process = try await AppExtensionProcess(configuration: .init(appExtensionIdentity: helper))
-        let connection: NSXPCConnection
-        do {
-            connection = try process.makeXPCConnection()
-        } catch {
-            process.invalidate()
-            throw error
+        let factory = unsafeBitCast(extensionClass as AnyObject, to: ExtensionFactory.self)
+        let installedHelper = try factory.extension(withIdentifier: helperID)
+        request = unsafeBitCast(installedHelper, to: ExtensionRequest.self)
+        request.setRequestCompletionBlock { [weak self] _, items in
+            let item = items?.first as? NSExtensionItem
+            let error = item?.userInfo?[WindowsiOSJITRequest.error] as? String
+            DispatchQueue.main.async { self?.finish(error.map(Result.failed) ?? .finished) }
         }
-        self.process = process
-        self.connection = connection
-
-        connection.exportedInterface = NSXPCInterface(with: WindowsiOSJITClient.self)
-        connection.exportedObject = Callbacks(
-            update: update,
-            attached: { [weak self] in self?.attached = true }
-        )
-        connection.remoteObjectInterface = NSXPCInterface(with: WindowsiOSJITService.self)
-        connection.invalidationHandler = { [weak self] in
-            Task { @MainActor in
-                guard let self, self.result == nil else { return }
-                self.result = .failed("The JIT helper disconnected. Try again.")
-            }
+        request.setRequestCancellationBlock { [weak self] _, error in
+            let message = error?.localizedDescription ?? "The JIT helper was cancelled."
+            DispatchQueue.main.async { self?.finish(.failed(message)) }
         }
-        connection.activate()
-
-        guard let proxy = connection.remoteObjectProxyWithErrorHandler({ [weak self] error in
-            Task { @MainActor in self?.result = .failed(error.localizedDescription) }
-        }) as? WindowsiOSJITService else {
-            close()
-            throw SetupError.message("The JIT helper is unavailable. Try again.")
+        request.setRequestInterruptionBlock { [weak self] _ in
+            DispatchQueue.main.async { self?.finish(.failed("The JIT helper was interrupted.")) }
         }
-        proxy.enableJIT(pairingData: pairingData) { [weak self] error in
-            Task { @MainActor in
-                self?.result = error.map(Result.failed) ?? .finished
+        let item = NSExtensionItem()
+        item.userInfo = [
+            WindowsiOSJITRequest.hostPID: NSNumber(value: ProcessInfo.processInfo.processIdentifier),
+            WindowsiOSJITRequest.pairingData: pairingData
+        ]
+        request.beginExtensionRequest(withInputItems: [item]) { [weak self] identifier in
+            DispatchQueue.main.async {
+                if let identifier {
+                    self?.identifier = identifier
+                } else {
+                    self?.finish(.failed("The JIT helper could not start."))
+                }
             }
         }
     }
 
     func close() {
-        connection.invalidate()
-        process.invalidate()
+        if result == nil, let identifier {
+            request.cancelExtensionRequest?(withIdentifier: identifier)
+        }
     }
 
-    private final class Callbacks: NSObject, WindowsiOSJITClient {
-        private let update: @MainActor (String) -> Void
-        private let attached: @MainActor () -> Void
-
-        init(update: @escaping @MainActor (String) -> Void, attached: @escaping @MainActor () -> Void) {
-            self.update = update
-            self.attached = attached
-        }
-
-        func updateJITStatus(_ status: String) {
-            Task { @MainActor in update(status) }
-        }
-
-        func debuggerDidAttach() {
-            Task { @MainActor in attached() }
-        }
+    private func finish(_ result: Result) {
+        if self.result == nil { self.result = result }
     }
 }
-#endif
 
 enum SetupError: LocalizedError {
     case message(String)

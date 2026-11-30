@@ -32,27 +32,29 @@ jobs:
         run: |
           make -j4 ios-lib
           ./scripts/build_windowsios_local.sh external-vpn --unsigned
-          ./scripts/build_windowsios_local.sh sidestore --unsigned
       - name: Verify device families in the package
         run: |
           unzip -q build/WindowsiOSLocal.ipa -d "$RUNNER_TEMP/windowsios-package"
-          unzip -q build/WindowsiOSSideStore.ipa -d "$RUNNER_TEMP/windowsios-sidestore"
-          python3 - "$RUNNER_TEMP/windowsios-package/Payload/WindowsiOSLocal.app" \
-            "$RUNNER_TEMP/windowsios-sidestore/Payload/WindowsiOSLocal.app" <<'PY'
+          python3 - "$RUNNER_TEMP/windowsios-package/Payload/WindowsiOSLocal.app" <<'PY'
           from pathlib import Path
           import plistlib
           import sys
 
           app = Path(sys.argv[1])
-          sidestore = Path(sys.argv[2])
-          helper_paths = list((app / "Extensions").glob("*.appex/Info.plist"))
+          helper_paths = list((app / "PlugIns").glob("*.appex/Info.plist"))
           if len(helper_paths) != 1:
               sys.exit(f"Expected one embedded JIT helper, found {len(helper_paths)}")
-          if any(sidestore.rglob("*.appex")):
-              sys.exit("The SideStore package must not contain embedded extensions")
-          if not (sidestore / "henge-jit.js").is_file():
-              sys.exit("The SideStore package is missing the debugger script")
-          for path in [app / "Info.plist", sidestore / "Info.plist", *helper_paths]:
+          if (app / "Extensions").exists():
+              sys.exit("The package must place its helper in PlugIns for sideload signing")
+          with (app / "Info.plist").open("rb") as source:
+              app_id = plistlib.load(source)["CFBundleIdentifier"]
+          with helper_paths[0].open("rb") as source:
+              helper = plistlib.load(source)
+          if helper.get("CFBundleIdentifier") != app_id + ".JITHelper":
+              sys.exit("The JIT helper bundle identifier must share the app's prefix")
+          if helper.get("NSExtension", {}).get("NSExtensionPrincipalClass") != "WindowsiOSJITHelperHandler":
+              sys.exit("The JIT helper must expose the built-in request handler")
+          for path in [app / "Info.plist", *helper_paths]:
               with path.open("rb") as source:
                   info = plistlib.load(source)
               if set(info.get("UIDeviceFamily", [])) != {1, 2}:
@@ -61,11 +63,6 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: WindowsiOS-iPhone-iPad-unsigned
+          name: WindowsiOS-SideStore-BuiltInJIT
           path: build/WindowsiOSLocal.ipa
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: WindowsiOS-SideStore
-          path: build/WindowsiOSSideStore.ipa
           if-no-files-found: error

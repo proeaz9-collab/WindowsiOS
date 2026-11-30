@@ -255,7 +255,7 @@ final class VMViewModel: ObservableObject {
 
     func onAppBecameActive() {
         let b = WinIOSBridge.shared
-        #if WINDOWSIOS_ON_DEVICE && !WINDOWSIOS_EXTERNAL_JIT
+        #if WINDOWSIOS_ON_DEVICE
         guard localJITTask == nil else { return }
         #else
         if !b.isJITLive && b.isDebuggerAttached {
@@ -264,7 +264,7 @@ final class VMViewModel: ObservableObject {
         #endif
         syncFromBridge()
         bootProvisionedMachineIfReady()
-        #if WINDOWSIOS_ON_DEVICE && !WINDOWSIOS_EXTERNAL_JIT
+        #if WINDOWSIOS_ON_DEVICE
         if !b.isJITLive && !didTryLocalJIT && hasLocalPairingFile &&
             !awaitingLocalVPN && UIApplication.shared.applicationState == .active {
             startLocalJIT()
